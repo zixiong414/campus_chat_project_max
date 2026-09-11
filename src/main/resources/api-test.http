@@ -1,0 +1,78 @@
+@baseUrl = http://localhost:8080
+@adminUserId = 1
+@studentUserId = 2
+
+### 1. 用户注册接口
+POST {{baseUrl}}/api/auth/register
+Content-Type: application/json
+
+{
+  "username": "testuser",
+  "password": "123456",
+  "nickname": "测试学生"
+}
+
+### 2. 用户登录（student01 / 123456）
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "student01",
+  "password": "123456"
+}
+
+### 3. 管理员登录
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "admin",
+  "password": "123456"
+}
+
+### 4. 知识库文档分页查询
+GET {{baseUrl}}/api/knowledge-doc/list?pageNum=1&pageSize=10
+X-User-Id: {{studentUserId}}
+
+### 5. 知识库文档删除（替换{id}为真实文档id）
+DELETE {{baseUrl}}/api/knowledge-doc/1
+X-User-Id: {{studentUserId}}
+
+### 6. 新建对话提问（不传sessionId，自动创建新会话）
+POST {{baseUrl}}/api/chat/ask
+Content-Type: application/json
+X-User-Id: {{studentUserId}}
+
+{
+  "question": "校园图书馆开放时间是什么时候？"
+}
+
+### 7. 继续多轮对话（带上上一步返回的sessionId，复用会话，开启多轮记忆）
+POST {{baseUrl}}/api/chat/ask
+Content-Type: application/json
+X-User-Id: {{studentUserId}}
+
+{
+  "sessionId": "这里替换为真实sessionId",
+  "question": "那周末呢？"
+}
+
+### 8. 获取当前用户所有会话列表
+GET {{baseUrl}}/api/chat/session/list
+X-User-Id: {{studentUserId}}
+
+### 9. 获取指定会话历史聊天记录
+GET {{baseUrl}}/api/chat/history?sessionId=这里替换真实sessionId
+X-User-Id: {{studentUserId}}
+
+### 10. 上传txt知识库文档（仅支持txt）
+POST {{baseUrl}}/api/knowledge-doc/upload
+X-User-Id: {{studentUserId}}
+Content-Type: multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW
+
+------WebKitFormBoundary7MA4YWxkTrZu0gW
+Content-Disposition: form-data; name="file"; filename="campus.txt"
+Content-Type: text/plain
+
+< ./campus.txt
+------WebKitFormBoundary7MA4YWxkTrZu0gW--
