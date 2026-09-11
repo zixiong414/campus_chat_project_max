@@ -3,16 +3,15 @@ package org.example.campus_chat_project.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import dev.langchain4j.data.document.Document;
-import dev.langchain4j.data.document.DocumentSplitter;
-import dev.langchain4j.data.document.splitter.DocumentSplitters;
-import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.model.embedding.EmbeddingModel;
-import dev.langchain4j.store.embedding.EmbeddingStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.example.campus_chat_project.ai.DocumentLoaderService;
+import org.example.campus_chat_project.ai.DocumentSplitterService;
+import org.example.campus_chat_project.ai.VectorStoreService;
 import org.example.campus_chat_project.common.BusinessException;
 import org.example.campus_chat_project.common.Constants;
+import org.example.campus_chat_project.common.ResultCode;
 import org.example.campus_chat_project.dto.KnowledgeDocQueryDTO;
 import org.example.campus_chat_project.entity.KnowledgeDoc;
 import org.example.campus_chat_project.mapper.KnowledgeDocMapper;
@@ -23,7 +22,6 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,26 +31,23 @@ import java.util.UUID;
 public class KnowledgeDocServiceImpl implements KnowledgeDocService {
 
     private final KnowledgeDocMapper knowledgeDocMapper;
-    private final EmbeddingModel embeddingModel;
-    private final EmbeddingStore<TextSegment> embeddingStore;
+    private final DocumentLoaderService documentLoaderService;
+    private final DocumentSplitterService documentSplitterService;
+    private final VectorStoreService vectorStoreService;
 
     @Override
     public void upload(MultipartFile file, Long userId) {
-        // 1. 参数校验
         if (file == null || file.isEmpty()) {
-            throw new BusinessException(org.example.campus_chat_project.common.ResultCode.PARAM_ERROR.getCode(), "上传文件不能为空");
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "上传文件不能为空");
         }
         String originalName = file.getOriginalFilename();
         String fileType = getFileType(originalName);
-        // 仅支持 txt
-        if (!Constants.FILE_TYPE_TXT.equalsIgnoreCase(fileType)) {
-            throw new BusinessException("仅支持上传 txt 格式文件");
+        if (!isSupportedType(fileType)) {
+            throw new BusinessException("仅支持 txt / pdf / docx 格式文件");
         }
 
-        // 2. 保存文件到本地
         String filePath = saveFile(file, fileType);
 
-        // 3. 入库
         KnowledgeDoc doc = new KnowledgeDoc();
         doc.setDocName(originalName);
         doc.setFileType(fileType);
@@ -61,7 +56,6 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
         doc.setCreateUserId(userId);
         knowledgeDocMapper.insert(doc);
 
-        // 4. 向量化并写入 Chroma
         embedDocument(file, doc.getId(), doc.getDocName());
         log.info("知识库文档上传并向量化成功，id={}, name={}", doc.getId(), originalName);
     }
@@ -100,9 +94,12 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
         knowledgeDocMapper.updateById(doc);
     }
 
-    /* ------------------- 私有方法 ------------------- */
+    private boolean isSupportedType(String fileType) {
+        return "txt".equalsIgnoreCase(fileType)
+                || "pdf".equalsIgnoreCase(fileType)
+                || "docx".equalsIgnoreCase(fileType);
+    }
 
-    /** 从文件名提取扩展名 */
     private String getFileType(String fileName) {
         if (fileName == null) {
             return "";
@@ -111,7 +108,6 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
         return dot < 0 ? "" : fileName.substring(dot + 1);
     }
 
-    /** 保存文件到 upload 目录，返回相对路径 */
     private String saveFile(MultipartFile file, String fileType) {
         String fileName = UUID.randomUUID().toString().replace("-", "") + "." + fileType;
         java.io.File dir = new java.io.File(Constants.UPLOAD_DIR);
@@ -128,30 +124,27 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
         return Constants.UPLOAD_DIR + fileName;
     }
 
-    /** 读取 txt 内容，切分为片段，嵌入并写入 Chroma */
+    /**
+     * 使用 AI 包服务完成：文档加载 → 切片 → 向量化 → 写入 Chroma
+     */
     private void embedDocument(MultipartFile file, Long docId, String docName) {
         try {
-            String content = new String(file.getBytes(), StandardCharsets.UTF_8);
+            Document document = documentLoaderService.loadDocument(file);
+            String content = document.text();
             if (!StringUtils.hasText(content)) {
                 log.warn("文档内容为空，跳过向量化，id={}", docId);
                 return;
             }
-            // 切分为文本片段（每段约 200 字，重叠 20 字）
-            DocumentSplitter splitter = DocumentSplitters.recursive(200, 20);
-            // 修复：split直接返回List<TextSegment>，不要再map(TextSegment::from)
-            List<TextSegment> segments = splitter.split(Document.from(content));
 
+            List<TextSegment> segments = documentSplitterService.splitDocument(document);
             if (segments.isEmpty()) {
                 return;
             }
-            // 向量化
-            var response = embeddingModel.embedAll(segments);
-            List<Embedding> embeddings = response.content();
-            // 写入 Chroma（以 docId 作为分组标识）
-            embeddingStore.addAll(embeddings, segments);
+
+            vectorStoreService.embedAndStore(segments);
             log.info("文档向量化完成：docId={}, 片段数={}", docId, segments.size());
-        } catch (IOException e) {
-            log.error("文档读取失败，无法向量化，docId={}", docId, e);
+        } catch (Exception e) {
+            log.error("文档向量化失败，docId={}", docId, e);
             throw new BusinessException("文档向量化失败");
         }
     }

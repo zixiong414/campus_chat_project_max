@@ -17,15 +17,20 @@ public class EmbeddingService {
 
     private final EmbeddingModel embeddingModel;
 
-    /** 单文本向量化 */
-    public Embedding embedText(String text){
+    /**
+     * 单文本向量化
+     */
+    public Embedding embedText(String text) {
         Response<Embedding> resp = embeddingModel.embed(text);
         return resp.content();
     }
 
-    /** 批量片段向量化 */
-    public List<Embedding> embedSegments(List<TextSegment> segments){
+    /**
+     * 批量片段向量化
+     */
+    public List<Embedding> embedSegments(List<TextSegment> segments) {
         Response<List<Embedding>> resp = embeddingModel.embedAll(segments);
+        log.info("Embedding 向量化完成, 片段数={}", segments.size());
         return resp.content();
     }
 }

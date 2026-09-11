@@ -2,46 +2,75 @@ package org.example.campus_chat_project.ai;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.model.chat.ChatLanguageModel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.campus_chat_project.common.Constants;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 校园AI助手门面：对外统一入口
- */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class CampusAssistant {
 
+    private final ChatLanguageModel chatLanguageModel;
     private final RagService ragService;
     private final ChatMemoryManager chatMemoryManager;
 
     /**
-     * 执行RAG问答
-     * @param userId 用户id
-     * @param sessionId 会话id
+     * 执行完整 RAG 问答流程
+     *
+     * @param userId       用户id
+     * @param sessionId    会话id
      * @param userQuestion 用户问题
      * @return AI回答文本
      */
     public String chat(Long userId, String sessionId, String userQuestion) {
-        //1.获取历史消息
+        List<TextSegment> knowledgeSegments = ragService.retrieve(userQuestion);
+
         List<ChatMessage> history = chatMemoryManager.getMemory(userId, sessionId);
-        //2.RAG执行检索+prompt组装+调用大模型
-        AiMessage aiMessage = ragService.doRagChat(userQuestion, history);
-        //3.保存本轮问答到内存记忆
-        chatMemoryManager.appendMessage(userId, sessionId, dev.langchain4j.data.message.UserMessage.from(userQuestion));
+
+        String systemPrompt = buildSystemPrompt(knowledgeSegments);
+
+        List<ChatMessage> fullMessages = new ArrayList<>();
+        fullMessages.add(SystemMessage.from(systemPrompt));
+        fullMessages.addAll(history);
+        fullMessages.add(UserMessage.from(userQuestion));
+
+        AiMessage aiMessage = chatLanguageModel.generate(fullMessages).content();
+        String answer = aiMessage.text();
+        log.info("CampusAssistant 问答完成, userId={}, sessionId={}, 回答长度={}", userId, sessionId, answer.length());
+
+        chatMemoryManager.appendMessage(userId, sessionId, UserMessage.from(userQuestion));
         chatMemoryManager.appendMessage(userId, sessionId, aiMessage);
-        return aiMessage.text();
+
+        return answer;
     }
 
     /**
-     * 清空某个用户某个会话内存记忆
+     * 清空某个用户某个会话的内存记忆
      */
-    public void clearMemory(Long userId, String sessionId){
-        chatMemoryManager.clear(userId,sessionId);
+    public void clearMemory(Long userId, String sessionId) {
+        chatMemoryManager.clear(userId, sessionId);
+    }
+
+    private String buildSystemPrompt(List<TextSegment> segments) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("你是校园智能问答助手，请严格依据以下参考知识库内容回答用户问题。\n");
+        sb.append("如果知识库中没有相关信息，请如实告知，不要编造内容。\n\n");
+        sb.append("【参考知识库】\n");
+        if (segments.isEmpty()) {
+            sb.append("未检索到相关资料。\n");
+        } else {
+            for (int i = 0; i < segments.size(); i++) {
+                sb.append("[").append(i + 1).append("] ").append(segments.get(i).text()).append("\n");
+            }
+        }
+        return sb.toString();
     }
 }
