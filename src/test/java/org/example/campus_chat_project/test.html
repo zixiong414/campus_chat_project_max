@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<body>
+<button onclick="sendChat()">测试问答接口</button>
+<script>
+    async function sendChat(){
+        const res = await fetch("http://localhost:8080/api/chat/ask",{
+            method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({question:"介绍粤嵌"})
+        })
+        const data = await res.json();
+        console.log(data);
+        alert(JSON.stringify(data))
+    }
+</script>
+</body>
+</html>

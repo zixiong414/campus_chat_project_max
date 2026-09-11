@@ -41,7 +41,7 @@ X-User-Id: {{studentUserId}}
 ### 6. 新建对话提问（不传sessionId，自动创建新会话）
 POST {{baseUrl}}/api/chat/ask
 Content-Type: application/json
-X-User-Id: {{studentUserId}}
+X-User-Id: 2
 
 {
   "question": "校园图书馆开放时间是什么时候？"
@@ -53,7 +53,7 @@ Content-Type: application/json
 X-User-Id: {{studentUserId}}
 
 {
-  "sessionId": "这里替换为真实sessionId",
+  "sessionId": "07ddd92e60744ff18902473b02126aa4",
   "question": "那周末呢？"
 }
 

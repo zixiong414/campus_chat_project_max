@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import org.example.campus_chat_project.common.Result;
+
 /**
  * 认证控制器：登录、注册
  */
@@ -33,7 +35,9 @@ public class AuthController {
      * 用户注册
      */
     @PostMapping("/register")
-    public void register(@Valid @RequestBody RegisterDTO registerDTO) {
-        authService.register(registerDTO);
+    public Result<?> register(@RequestBody RegisterDTO dto) {
+        authService.register(dto);
+        return Result.success("注册成功");
     }
+
 }

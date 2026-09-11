@@ -14,10 +14,12 @@ import java.util.List;
 public class DocumentSplitterService {
 
     /**
-     * 递归切分文档：块大小200字符，重叠20字符，实训标准参数
+     * 递归切分文档：chunk=500字符，overlap=100字符
      */
-    public List<TextSegment> splitDocument(Document document){
-        DocumentSplitter splitter = DocumentSplitters.recursive(200,20);
-        return splitter.split(document);
+    public List<TextSegment> splitDocument(Document document) {
+        DocumentSplitter splitter = DocumentSplitters.recursive(500, 100);
+        List<TextSegment> segments = splitter.split(document);
+        log.info("文档切片完成, 片段数={}", segments.size());
+        return segments;
     }
 }
