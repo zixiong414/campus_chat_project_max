@@ -4,15 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
-import dev.langchain4j.data.segment.TextSegment;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
-import dev.langchain4j.model.chat.ChatLanguageModel;
-import dev.langchain4j.store.embedding.EmbeddingMatch;
-import dev.langchain4j.store.embedding.EmbeddingSearchResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.campus_chat_project.ai.VectorStoreService;
-import org.example.campus_chat_project.common.Constants;
+import org.example.campus_chat_project.ai.CampusAssistant;
+import org.example.campus_chat_project.ai.ChatMemoryManager;
 import org.example.campus_chat_project.dto.ChatAskDTO;
 import org.example.campus_chat_project.entity.ChatRecord;
 import org.example.campus_chat_project.mapper.ChatRecordMapper;
@@ -34,72 +29,41 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ChatServiceImpl implements ChatService {
 
-    private final ChatLanguageModel chatLanguageModel;
-    // 改用VectorStoreService，不再直接注入EmbeddingStore
-    private final VectorStoreService vectorStoreService;
     private final ChatRecordMapper chatRecordMapper;
+    private final CampusAssistant campusAssistant;
+    private final ChatMemoryManager chatMemoryManager;
 
     @Override
     public ChatAnswerVO chat(ChatAskDTO dto, Long userId) {
-        // 1. sessionId处理：没有则生成新UUID
+        // 1. sessionId 处理：没有则生成 UUID
         String sessionId = dto.getSessionId();
         if (!StringUtils.hasText(sessionId)) {
             sessionId = UUID.randomUUID().toString().replace("-", "");
         }
         String question = dto.getQuestion();
 
-        // 2. 加载该用户该session的历史消息，构建最多8轮记忆
-        List<ChatMessage> historyMsgList = loadUserChatHistory(userId, sessionId);
-        // 先创建memory对象，设置最大消息数
-        MessageWindowChatMemory chatMemory = MessageWindowChatMemory.builder()
-                .maxMessages(Constants.MAX_MEMORY_TURNS)
-                .build();
-        // 循环添加历史消息（0.34.0只能add，builder不能传入messages）
-        for (ChatMessage msg : historyMsgList) {
-            chatMemory.add(msg);
+        // 2. 若内存里还没有该会话记忆，先从 MySQL 预热（项目重启后首次进入某会话时生效）
+        if (!chatMemoryManager.hasMemory(userId, sessionId)) {
+            List<ChatMessage> history = loadUserChatHistory(userId, sessionId);
+            chatMemoryManager.initMemory(userId, sessionId, history);
         }
 
-        // 3. 调用VectorStoreService做RAG检索知识库，取top3相关片段
-        EmbeddingSearchResult<TextSegment> searchResult = vectorStoreService.searchRelevant(question,3,0.6);
-        List<TextSegment> relevantSegments = searchResult.matches().stream()
-                .map(EmbeddingMatch::embedded)
-                .toList();
+        // 3. 调 CampusAssistant 完成 RAG + 大模型问答（内部负责记忆写入）
+        String answer = campusAssistant.chat(userId, sessionId, question);
 
-        // 4. 组装Prompt：知识库上下文 + 用户问题
-        StringBuilder promptBuilder = new StringBuilder();
-        promptBuilder.append("你是校园问答助手，请根据下面参考知识库内容回答用户问题。\n");
-        promptBuilder.append("【参考知识库】：\n");
-        if (relevantSegments.isEmpty()) {
-            promptBuilder.append("没有检索到相关知识库内容，请根据通用知识谨慎回答，如果不知道如实告知用户。\n");
-        } else {
-            for (TextSegment seg : relevantSegments) {
-                promptBuilder.append(seg.text()).append("\n");
-            }
-        }
-        promptBuilder.append("\n用户问题：").append(question);
-
-        UserMessage userMessage = UserMessage.from(promptBuilder.toString());
-        chatMemory.add(userMessage);
-
-        // 5. 调用DeepSeek大模型
-        AiMessage aiMessage = chatLanguageModel.generate(chatMemory.messages()).content();
-        String aiAnswer = aiMessage.text();
-        chatMemory.add(aiMessage);
-
-        // 6. 持久化到数据库
+        // 4. 持久化到 MySQL
         ChatRecord record = new ChatRecord();
         record.setUserId(userId);
         record.setSessionId(sessionId);
         record.setUserMessage(question);
-        record.setAiMessage(aiAnswer);
-        record.setCreateTime(LocalDateTime.now());
+        record.setAiMessage(answer);
         chatRecordMapper.insert(record);
 
-        // 7. 组装返回VO
+        // 5. 组装返回
         ChatAnswerVO vo = new ChatAnswerVO();
         vo.setSessionId(sessionId);
         vo.setQuestion(question);
-        vo.setAnswer(aiAnswer);
+        vo.setAnswer(answer);
         return vo;
     }
 
@@ -128,9 +92,10 @@ public class ChatServiceImpl implements ChatService {
     }
 
     @Override
-    public List<ChatRecordVO> getChatHistory(String sessionId) {
+    public List<ChatRecordVO> getChatHistory(Long userId, String sessionId) {
         LambdaQueryWrapper<ChatRecord> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(ChatRecord::getSessionId, sessionId)
+        wrapper.eq(ChatRecord::getUserId, userId)
+                .eq(ChatRecord::getSessionId, sessionId)
                 .orderByAsc(ChatRecord::getCreateTime);
         List<ChatRecord> records = chatRecordMapper.selectList(wrapper);
 
@@ -145,6 +110,19 @@ public class ChatServiceImpl implements ChatService {
         }).collect(Collectors.toList());
     }
 
+    @Override
+    public void clearSession(Long userId, String sessionId) {
+        // 1. 清内存记忆
+        chatMemoryManager.clear(userId, sessionId);
+        // 2. 删 MySQL 里属于该用户该会话的所有记录
+        LambdaQueryWrapper<ChatRecord> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(ChatRecord::getUserId, userId)
+                .eq(ChatRecord::getSessionId, sessionId);
+        int deleted = chatRecordMapper.delete(wrapper);
+        log.info("清空会话, userId={}, sessionId={}, 删除记录数={}", userId, sessionId, deleted);
+    }
+
+    /** 从 MySQL 加载该用户该会话的历史消息（用于预热内存记忆） */
     private List<ChatMessage> loadUserChatHistory(Long userId, String sessionId) {
         LambdaQueryWrapper<ChatRecord> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(ChatRecord::getUserId, userId)

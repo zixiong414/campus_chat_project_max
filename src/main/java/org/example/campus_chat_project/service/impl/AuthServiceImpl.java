@@ -2,6 +2,10 @@ package org.example.campus_chat_project.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import org.example.campus_chat_project.common.BusinessException;
+import org.example.campus_chat_project.common.Constants;
+import org.example.campus_chat_project.common.ResultCode;
+import org.example.campus_chat_project.common.TokenManager;
 import org.example.campus_chat_project.dto.LoginDTO;
 import org.example.campus_chat_project.dto.RegisterDTO;
 import org.example.campus_chat_project.entity.SysUser;
@@ -15,6 +19,7 @@ import org.springframework.stereotype.Service;
 public class AuthServiceImpl implements AuthService {
 
     private final SysUserMapper sysUserMapper;
+    private final TokenManager tokenManager;
 
     @Override
     public LoginVO login(LoginDTO loginDTO) {
@@ -24,7 +29,7 @@ public class AuthServiceImpl implements AuthService {
 
         // 校验用户和明文密码
         if (sysUser == null || !sysUser.getPassword().equals(loginDTO.getPassword())) {
-            throw new RuntimeException("用户名或密码错误");
+            throw new BusinessException(ResultCode.LOGIN_FAILED);
         }
 
         LoginVO vo = new LoginVO();
@@ -32,6 +37,10 @@ public class AuthServiceImpl implements AuthService {
         vo.setUsername(sysUser.getUsername());
         vo.setNickname(sysUser.getNickname());
         vo.setRole(sysUser.getRole());
+
+        // 生成 token
+        String token = tokenManager.createToken(sysUser.getId(), sysUser.getUsername(), sysUser.getRole());
+        vo.setToken(token);
         return vo;
     }
 
@@ -41,7 +50,7 @@ public class AuthServiceImpl implements AuthService {
         wrapper.eq(SysUser::getUsername, registerDTO.getUsername());
         SysUser existUser = sysUserMapper.selectOne(wrapper);
         if (existUser != null) {
-            throw new RuntimeException("该用户名已被注册");
+            throw new BusinessException(ResultCode.USERNAME_EXISTS);
         }
 
         SysUser user = new SysUser();
@@ -49,7 +58,7 @@ public class AuthServiceImpl implements AuthService {
         // 需求：密码明文存储，不加密
         user.setPassword(registerDTO.getPassword());
         user.setNickname(registerDTO.getNickname());
-        user.setRole("USER");
+        user.setRole(Constants.ROLE_USER);
         sysUserMapper.insert(user);
     }
 }

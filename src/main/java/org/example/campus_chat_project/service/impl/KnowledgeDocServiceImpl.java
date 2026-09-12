@@ -21,7 +21,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,30 +43,41 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "上传文件不能为空");
         }
         String originalName = file.getOriginalFilename();
+        if (originalName == null) {
+            throw new BusinessException("文件名不能为空");
+        }
         String fileType = getFileType(originalName);
-        if (!isSupportedType(fileType)) {
-            throw new BusinessException("仅支持 txt / pdf / docx 格式文件");
+        if (!Constants.FILE_TYPE_TXT.equalsIgnoreCase(fileType)) {
+            throw new BusinessException("仅支持 txt 格式文件");
         }
 
-        String filePath = saveFile(file, fileType);
+        byte[] fileBytes;
+        try {
+            fileBytes = file.getBytes();
+        } catch (IOException e) {
+            log.error("读取上传文件失败", e);
+            throw new BusinessException("读取上传文件失败");
+        }
+
+        String filePath = saveFile(fileBytes, fileType);
 
         KnowledgeDoc doc = new KnowledgeDoc();
         doc.setDocName(originalName);
         doc.setFileType(fileType);
         doc.setFilePath(filePath);
-        doc.setStatus(Constants.DOC_STATUS_NORMAL);
         doc.setCreateUserId(userId);
+        // status 走数据库默认值 1；createTime 由 MyMetaObjectHandler 自动填充
         knowledgeDocMapper.insert(doc);
 
-        embedDocument(file, doc.getId(), doc.getDocName());
+        embedDocument(fileBytes, originalName, doc.getId());
         log.info("知识库文档上传并向量化成功，id={}, name={}", doc.getId(), originalName);
     }
 
     @Override
     public Page<KnowledgeDocVO> list(KnowledgeDocQueryDTO query) {
         LambdaQueryWrapper<KnowledgeDoc> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(KnowledgeDoc::getStatus, Constants.DOC_STATUS_NORMAL)
-                .like(StringUtils.hasText(query.getDocName()), KnowledgeDoc::getDocName, query.getDocName())
+        // @TableLogic 会自动加 status=1，无需手动过滤
+        wrapper.like(StringUtils.hasText(query.getDocName()), KnowledgeDoc::getDocName, query.getDocName())
                 .orderByDesc(KnowledgeDoc::getCreateTime);
         Page<KnowledgeDoc> page = knowledgeDocMapper.selectPage(
                 new Page<>(query.getPageNum(), query.getPageSize()), wrapper);
@@ -86,37 +99,28 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
 
     @Override
     public void delete(Long id) {
-        KnowledgeDoc doc = knowledgeDocMapper.selectById(id);
-        if (doc == null || doc.getStatus() == Constants.DOC_STATUS_DELETED) {
-            throw new BusinessException("文档不存在");
+        // @TableLogic 会自动把它转成 UPDATE knowledge_doc SET status=0 WHERE id=? AND status=1
+        int rows = knowledgeDocMapper.deleteById(id);
+        if (rows == 0) {
+            throw new BusinessException(ResultCode.DOC_NOT_FOUND);
         }
-        doc.setStatus(Constants.DOC_STATUS_DELETED);
-        knowledgeDocMapper.updateById(doc);
-    }
-
-    private boolean isSupportedType(String fileType) {
-        return "txt".equalsIgnoreCase(fileType)
-                || "pdf".equalsIgnoreCase(fileType)
-                || "docx".equalsIgnoreCase(fileType);
+        log.info("逻辑删除知识库文档，id={}", id);
     }
 
     private String getFileType(String fileName) {
-        if (fileName == null) {
-            return "";
-        }
         int dot = fileName.lastIndexOf('.');
         return dot < 0 ? "" : fileName.substring(dot + 1);
     }
 
-    private String saveFile(MultipartFile file, String fileType) {
+    private String saveFile(byte[] bytes, String fileType) {
         String fileName = UUID.randomUUID().toString().replace("-", "") + "." + fileType;
-        java.io.File dir = new java.io.File(Constants.UPLOAD_DIR);
-        if (!dir.exists()) {
-            dir.mkdirs();
+        File dir = new File(Constants.UPLOAD_DIR);
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new BusinessException("创建上传目录失败");
         }
-        java.io.File target = new java.io.File(dir, fileName);
+        File target = new File(dir, fileName);
         try {
-            file.transferTo(target.getAbsoluteFile());
+            Files.write(target.toPath(), bytes);
         } catch (IOException e) {
             log.error("文件保存失败", e);
             throw new BusinessException("文件保存失败");
@@ -124,23 +128,14 @@ public class KnowledgeDocServiceImpl implements KnowledgeDocService {
         return Constants.UPLOAD_DIR + fileName;
     }
 
-    /**
-     * 使用 AI 包服务完成：文档加载 → 切片 → 向量化 → 写入 Chroma
-     */
-    private void embedDocument(MultipartFile file, Long docId, String docName) {
+    private void embedDocument(byte[] fileBytes, String fileName, Long docId) {
         try {
-            Document document = documentLoaderService.loadDocument(file);
-            String content = document.text();
-            if (!StringUtils.hasText(content)) {
-                log.warn("文档内容为空，跳过向量化，id={}", docId);
-                return;
-            }
-
+            Document document = documentLoaderService.loadFromBytes(fileBytes, fileName);
             List<TextSegment> segments = documentSplitterService.splitDocument(document);
             if (segments.isEmpty()) {
+                log.warn("切分片段为空，跳过向量化，docId={}", docId);
                 return;
             }
-
             vectorStoreService.embedAndStore(segments);
             log.info("文档向量化完成：docId={}, 片段数={}", docId, segments.size());
         } catch (Exception e) {

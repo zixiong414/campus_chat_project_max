@@ -1,6 +1,5 @@
 package org.example.campus_chat_project.common;
 
-
 import lombok.Getter;
 
 /**
@@ -13,7 +12,7 @@ public class BusinessException extends RuntimeException {
 
     public BusinessException(String msg) {
         super(msg);
-        this.code = ResultCode.INTERNAL_ERROR.getCode();
+        this.code = ResultCode.FAILED.getCode();
     }
 
     public BusinessException(Integer code, String msg) {
@@ -26,4 +25,3 @@ public class BusinessException extends RuntimeException {
         this.code = resultCode.getCode();
     }
 }
-

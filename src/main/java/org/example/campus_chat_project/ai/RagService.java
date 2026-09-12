@@ -15,15 +15,13 @@ import java.util.List;
 public class RagService {
 
     private static final int TOP_K = 3;
-    private static final double MIN_SCORE = 0.6;
+    /** AllMiniLmL6V2 对中文相似度偏低，0.35 是较平衡的值 */
+    private static final double MIN_SCORE = 0.35;
 
     private final VectorStoreService vectorStoreService;
 
     /**
-     * 根据用户问题去 Chroma 检索 Top-K=3 知识片段
-     *
-     * @param question 用户问题
-     * @return 最相关的文本片段列表
+     * 根据用户问题检索 Top-K=3 知识片段
      */
     public List<TextSegment> retrieve(String question) {
         EmbeddingSearchResult<TextSegment> result = vectorStoreService.search(question, TOP_K, MIN_SCORE);

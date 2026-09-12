@@ -1,9 +1,12 @@
 package org.example.campus_chat_project.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldFill;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
+
 import java.time.LocalDateTime;
 
 @Data
@@ -21,6 +24,8 @@ public class ChatRecord {
     private String aiMessage;
     /** 会话id，同一轮对话共用sessionId */
     private String sessionId;
-    /** 创建时间 */
+
+    /** 创建时间（自动填充） */
+    @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 }

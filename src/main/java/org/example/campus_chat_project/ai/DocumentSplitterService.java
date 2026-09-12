@@ -13,11 +13,16 @@ import java.util.List;
 @Service
 public class DocumentSplitterService {
 
+    /** 单个片段最大 200 字符，重叠 30 字符（适合校园条目式短文本） */
+    private static final int CHUNK_SIZE = 200;
+    private static final int CHUNK_OVERLAP = 30;
+
+    private final DocumentSplitter splitter = DocumentSplitters.recursive(CHUNK_SIZE, CHUNK_OVERLAP);
+
     /**
-     * 递归切分文档：chunk=500字符，overlap=100字符
+     * 递归切分文档：chunk=200字符，overlap=30字符
      */
     public List<TextSegment> splitDocument(Document document) {
-        DocumentSplitter splitter = DocumentSplitters.recursive(500, 100);
         List<TextSegment> segments = splitter.split(document);
         log.info("文档切片完成, 片段数={}", segments.size());
         return segments;
