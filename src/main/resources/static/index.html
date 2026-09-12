@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>校园智能问答系统 · 登录</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Microsoft Yahei", -apple-system, sans-serif; }
+        body {
+            min-height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex; align-items: center; justify-content: center;
+        }
+        .card {
+            width: 400px; background: #fff; border-radius: 16px;
+            padding: 40px 36px; box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+        }
+        .card h1 { text-align: center; font-size: 22px; color: #333; margin-bottom: 6px; }
+        .card p.sub { text-align: center; font-size: 13px; color: #999; margin-bottom: 28px; }
+        .tabs { display: flex; margin-bottom: 20px; border-bottom: 2px solid #eee; }
+        .tabs div {
+            flex: 1; text-align: center; padding: 10px; cursor: pointer;
+            font-size: 15px; color: #666; border-bottom: 2px solid transparent; margin-bottom: -2px;
+        }
+        .tabs div.active { color: #667eea; border-bottom-color: #667eea; font-weight: 600; }
+        .field { margin-bottom: 16px; }
+        .field input {
+            width: 100%; padding: 12px 14px; border: 1px solid #ddd;
+            border-radius: 8px; font-size: 14px; transition: border-color .2s;
+        }
+        .field input:focus { outline: none; border-color: #667eea; }
+        .btn {
+            width: 100%; padding: 12px; background: linear-gradient(135deg, #667eea, #764ba2);
+            color: #fff; border: none; border-radius: 8px; cursor: pointer;
+            font-size: 15px; font-weight: 600; transition: transform .1s;
+        }
+        .btn:hover { transform: translateY(-1px); }
+        .btn:active { transform: translateY(0); }
+        .msg { text-align: center; font-size: 13px; margin-top: 14px; min-height: 20px; }
+        .msg.error { color: #e74c3c; }
+        .msg.success { color: #27ae60; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>🎓 校园智能问答</h1>
+    <p class="sub">Spring Boot + LangChain4j 智能校园助手</p>
+
+    <div class="tabs">
+        <div id="tabLogin" class="active" onclick="switchTab('login')">登录</div>
+        <div id="tabRegister" onclick="switchTab('register')">注册</div>
+    </div>
+
+    <!-- 登录 -->
+    <div id="loginForm">
+        <div class="field"><input id="loginUsername" placeholder="用户名" autocomplete="username"></div>
+        <div class="field"><input id="loginPassword" type="password" placeholder="密码" autocomplete="current-password"></div>
+        <button class="btn" onclick="doLogin()">登 录</button>
+    </div>
+
+    <!-- 注册 -->
+    <div id="registerForm" style="display:none;">
+        <div class="field"><input id="regUsername" placeholder="用户名"></div>
+        <div class="field"><input id="regPassword" type="password" placeholder="密码"></div>
+        <div class="field"><input id="regNickname" placeholder="昵称"></div>
+        <button class="btn" onclick="doRegister()">注 册</button>
+    </div>
+
+    <div class="msg" id="msg"></div>
+</div>
+
+<script>
+    const base = "/api";
+
+    function switchTab(t) {
+        document.getElementById("tabLogin").classList.toggle("active", t === "login");
+        document.getElementById("tabRegister").classList.toggle("active", t === "register");
+        document.getElementById("loginForm").style.display = t === "login" ? "block" : "none";
+        document.getElementById("registerForm").style.display = t === "register" ? "block" : "none";
+        setMsg("");
+    }
+
+    function setMsg(text, type) {
+        const el = document.getElementById("msg");
+        el.textContent = text;
+        el.className = "msg" + (type ? " " + type : "");
+    }
+
+    async function doLogin() {
+        const username = document.getElementById("loginUsername").value.trim();
+        const password = document.getElementById("loginPassword").value.trim();
+        if (!username || !password) { setMsg("请输入用户名和密码", "error"); return; }
+        try {
+            const res = await fetch(base + "/auth/login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username, password })
+            });
+            const json = await res.json();
+            if (json.code !== 200) { setMsg(json.msg || "登录失败", "error"); return; }
+            // 保存登录信息
+            localStorage.setItem("token", json.data.token);
+            localStorage.setItem("userId", json.data.userId);
+            localStorage.setItem("role", json.data.role);
+            localStorage.setItem("nickname", json.data.nickname || json.data.username);
+            setMsg("登录成功，正在跳转...", "success");
+            setTimeout(() => {
+                if (json.data.role === "ADMIN") {
+                    location.href = "/admin.html";
+                } else {
+                    location.href = "/chat.html";
+                }
+            }, 500);
+        } catch (e) {
+            setMsg("网络异常：" + e.message, "error");
+        }
+    }
+
+    async function doRegister() {
+        const username = document.getElementById("regUsername").value.trim();
+        const password = document.getElementById("regPassword").value.trim();
+        const nickname = document.getElementById("regNickname").value.trim();
+        if (!username || !password || !nickname) { setMsg("请填写全部字段", "error"); return; }
+        try {
+            const res = await fetch(base + "/auth/register", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username, password, nickname })
+            });
+            const json = await res.json();
+            if (json.code !== 200) { setMsg(json.msg || "注册失败", "error"); return; }
+            setMsg("注册成功，请登录", "success");
+            setTimeout(() => switchTab("login"), 800);
+        } catch (e) {
+            setMsg("网络异常：" + e.message, "error");
+        }
+    }
+
+    // 回车提交
+    document.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+            if (document.getElementById("loginForm").style.display !== "none") doLogin();
+            else doRegister();
+        }
+    });
+
+    // 已登录则直接跳转
+    (function() {
+        const token = localStorage.getItem("token");
+        if (token) {
+            const role = localStorage.getItem("role");
+            location.href = role === "ADMIN" ? "/admin.html" : "/chat.html";
+        }
+    })();
+</script>
+</body>
+</html>
